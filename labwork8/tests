@@ -1,0 +1,144 @@
+using FlaUI.Core;
+using FlaUI.Core.AutomationElements;
+using FlaUI.Core.Capturing;
+using FlaUI.Core.Input;
+using FlaUI.Core.Tools;
+using FlaUI.UIA3;
+using FluentAssertions;
+using Xunit;
+
+namespace LoginApp.Tests;
+
+public class LoginAppTests : IDisposable
+{
+    private static readonly string ExePath = Path.GetFullPath(Path.Combine(
+        AppContext.BaseDirectory,
+        @"..\..\..\..\LoginApp\bin\Debug\net10.0-windows\LoginApp.exe"));
+
+    private static readonly string ScreenshotDir = Path.GetFullPath(Path.Combine(
+        AppContext.BaseDirectory, @"..\..\..\Screenshots"));
+
+    private readonly Application _app;
+    private readonly UIA3Automation _automation;
+
+    public LoginAppTests()
+    {
+        _app = Application.Launch(ExePath);
+        _automation = new UIA3Automation();
+    }
+
+    public void Dispose()
+    {
+        _app.Close();
+        _app.Dispose();
+        _automation.Dispose();
+    }
+
+    private AutomationElement? Find(Func<FlaUI.Core.Conditions.ConditionFactory,
+        FlaUI.Core.Conditions.ConditionBase> condition)
+    {
+        var window = _app.GetMainWindow(_automation);
+        var cf = _automation.ConditionFactory;
+        return Retry.WhileNull(
+            () => window.FindFirstDescendant(condition(cf)),
+            TimeSpan.FromSeconds(3)).Result;
+    }
+
+    private TextBox LoginBox => Find(cf => cf.ByAutomationId("LoginTextBox"))!.AsTextBox();
+    private AutomationElement PasswordBox => Find(cf => cf.ByAutomationId("PasswordBox"))!;
+    private Button LoginButton => Find(cf => cf.ByName("Войти"))!.AsButton();
+    private AutomationElement? ErrorText => Find(cf => cf.ByAutomationId("ErrorTextBlock"));
+
+    private void Login(string login, string password)
+    {
+        if (login.Length > 0)
+            LoginBox.Enter(login);
+
+        if (password.Length > 0)
+        {
+            PasswordBox.Focus();
+            Keyboard.Type(password);
+        }
+
+        LoginButton.Click();
+        Thread.Sleep(500);
+    }
+
+    private void Screenshot(string name)
+    {
+        Directory.CreateDirectory(ScreenshotDir);
+        using var image = Capture.MainScreen();
+        image.ToFile(Path.Combine(ScreenshotDir, name + ".png"));
+    }
+
+
+    [Fact]
+    public void Login_Admin_ShowsWelcomeWithAdminRole()
+    {
+        Login("admin", "admin123");
+
+        var welcome = Find(cf => cf.ByAutomationId("WelcomeTextBlock"));
+
+        welcome.Should().NotBeNull();
+        welcome!.Name.Should().Be("Добро пожаловать, admin, ваша роль - Администратор");
+
+        Screenshot(nameof(Login_Admin_ShowsWelcomeWithAdminRole));
+    }
+
+    [Fact]
+    public void Login_User_ShowsWelcomeWithUserRole_FoundByText()
+    {
+        Login("user", "user123");
+
+        var welcome = Find(cf => cf.ByName("Добро пожаловать, user, ваша роль - Пользователь"));
+
+        welcome.Should().NotBeNull();
+
+        Screenshot(nameof(Login_User_ShowsWelcomeWithUserRole_FoundByText));
+    }
+
+    [Fact]
+    public void Login_EmptyLogin_ShowsLoginError()
+    {
+        Login("", "admin123");
+
+        ErrorText.Should().NotBeNull();
+        ErrorText!.Name.Should().Be("Введите логин");
+
+        Screenshot(nameof(Login_EmptyLogin_ShowsLoginError));
+    }
+
+    [Fact]
+    public void Login_EmptyPassword_ShowsPasswordError()
+    {
+        Login("admin", "");
+
+        ErrorText.Should().NotBeNull();
+        ErrorText!.Name.Should().Be("Введите пароль");
+
+        Screenshot(nameof(Login_EmptyPassword_ShowsPasswordError));
+    }
+
+    [Fact]
+    public void Login_UnknownUser_ShowsUserNotFoundError()
+    {
+        Login("nobody", "12345");
+
+        ErrorText.Should().NotBeNull();
+        ErrorText!.Name.Should().Be("Пользователь не найден");
+
+        Screenshot(nameof(Login_UnknownUser_ShowsUserNotFoundError));
+    }
+
+    [Fact]
+    public void Login_WrongPassword_ShowsWrongPasswordError()
+    {
+        Login("admin", "wrongpass");
+
+        ErrorText.Should().NotBeNull();
+        ErrorText!.Name.Should().Be("Неверный пароль");
+
+        Screenshot(nameof(Login_WrongPassword_ShowsWrongPasswordError));
+    }
+
+}

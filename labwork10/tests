@@ -1,0 +1,66 @@
+namespace PasswordValidator
+{
+    public static class PasswordValidator
+    {
+        public static bool IsValid(string? password)
+        {
+            if (string.IsNullOrEmpty(password) || password.Length < 8)
+            {
+                return false;
+            }
+
+            bool hasDigit = false;
+            bool hasLatin = false;
+
+            foreach (char c in password)
+            {
+                if (char.IsDigit(c))
+                {
+                    hasDigit = true;
+                }
+                else if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))
+                {
+                    hasLatin = true;
+                }
+
+                if (hasDigit && hasLatin)
+                {
+                    return true;
+                }
+            }
+
+            return hasDigit && hasLatin;
+        }
+    }
+}
+
+
+namespace PasswordValidator.Tests
+{
+    public class PasswordValidatorTests 
+    {
+        [Fact]
+        public void IsValid_ValidPassword_ReturnsTrue()
+        {
+            Assert.True(PasswordValidator.IsValid("Password123"));
+        }
+
+        [Fact]
+        public void IsValid_TooShort_ReturnsFalse()
+        {
+            Assert.False(PasswordValidator.IsValid("Pasw123"));
+        }
+
+        [Fact]
+        public void IsValid_NoDigit_ReturnsFalse()
+        {
+            Assert.False(PasswordValidator.IsValid("Password"));
+        }
+
+        [Fact]
+        public void IsValid_NoLatin_ReturnsFalse()
+        {
+            Assert.False(PasswordValidator.IsValid("Пароль123"));
+        }
+    }
+}

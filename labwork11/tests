@@ -1,0 +1,374 @@
+using OrderProcessing.Models;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+
+namespace OrderProcessing.Interfaces
+{
+    /// <summary>
+    /// Репозиторий для работы с клиентами.
+    /// </summary>
+    public interface ICustomerRepository
+    {
+        Task<Customer?> GetByIdAsync(Guid id);
+        Task<IEnumerable<Customer>> GetAllAsync();
+    }
+}
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+
+namespace OrderProcessing.Interfaces
+{
+    /// <summary>
+    /// Интерфейс шины сообщений, используемой для уведомлений других сервисов.
+    /// </summary>
+    public interface IMessageBus
+    {
+        Task PublishAsync(string topic, object payload);
+    }
+}
+
+using OrderProcessing.Models;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+
+namespace OrderProcessing.Interfaces
+{
+    /// <summary>
+    /// Репозиторий для работы с заказами.
+    /// </summary>
+    public interface IOrderRepository
+    {
+        Task<Order?> GetByIdAsync(Guid id);
+        Task<IEnumerable<Order>> GetAllAsync();
+        Task AddAsync(Order order);
+        Task UpdateAsync(Order order);
+    }
+}
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+
+namespace OrderProcessing.Models
+{
+    /// <summary>
+    /// Информация о клиенте.
+    /// </summary>
+    public class Customer
+    {
+        public Guid Id { get; set; } = Guid.NewGuid();
+        public string Name { get; set; } = string.Empty;
+        public string Email { get; set; } = string.Empty;
+    }
+}
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+
+namespace OrderProcessing.Models
+{
+    /// <summary>
+    /// Представляет заказ, оформленный клиентом.
+    /// </summary>
+    public class Order
+    {
+        public Guid Id { get; set; } = Guid.NewGuid();
+        public Guid CustomerId { get; set; }
+        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+        public decimal TotalAmount { get; set; }
+        public OrderStatus Status { get; set; } = OrderStatus.Pending;
+    }
+}
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+
+namespace OrderProcessing.Models
+{
+    /// <summary>
+    /// Возможные состояния заказа.
+    /// </summary>
+    public enum OrderStatus
+    {
+        Pending,
+        Paid,
+        Shipped,
+        Cancelled
+    }
+}
+
+using OrderProcessing.Interfaces;
+using OrderProcessing.Models;
+
+namespace OrderProcessing.Services
+{
+    /// <summary>
+    /// Сервис для управления заказами, использующий репозитории и шину сообщений.
+    /// </summary>
+    public class OrderService
+    {
+        private readonly IOrderRepository _orders;
+        private readonly ICustomerRepository _customers;
+        private readonly IMessageBus _bus;
+
+        public OrderService(IOrderRepository orders, ICustomerRepository customers, IMessageBus bus)
+        {
+            _orders = orders;
+            _customers = customers;
+            _bus = bus;
+        }
+        
+        /// <summary>
+        /// Создает новый заказ для клиента.
+        /// </summary>
+        public async Task<Order> CreateOrderAsync(Guid customerId, decimal totalAmount)
+        {
+            var customer = await _customers.GetByIdAsync(customerId);
+            if (customer == null)
+                throw new InvalidOperationException("Клиент не найден.");
+
+            var order = new Order { CustomerId = customerId, TotalAmount = totalAmount };
+            await _orders.AddAsync(order);
+            await _bus.PublishAsync("order.created", new { order.Id, order.CustomerId });
+
+            return order;
+        }
+
+        /// <summary>
+        /// Подтверждает оплату заказа.
+        /// </summary>
+        public async Task ConfirmPaymentAsync(Guid orderId)
+        {
+            var order = await _orders.GetByIdAsync(orderId) ?? throw new InvalidOperationException("Заказ не найден.");
+            order.Status = OrderStatus.Paid;
+            await _orders.UpdateAsync(order);
+            await _bus.PublishAsync("order.paid", new { order.Id });
+        }
+
+        /// <summary>
+        /// Отменяет заказ.
+        /// </summary>
+        public async Task CancelOrderAsync(Guid orderId)
+        {
+            var order = await _orders.GetByIdAsync(orderId) ?? throw new InvalidOperationException("Заказ не найден.");
+            order.Status = OrderStatus.Cancelled;
+            await _orders.UpdateAsync(order);
+            await _bus.PublishAsync("order.cancelled", new { order.Id });
+        }
+
+        /// <summary>
+        /// Отправляет заказ (имитация отгрузки).
+        /// </summary>
+        public async Task ShipOrderAsync(Guid orderId)
+        {
+            var order = await _orders.GetByIdAsync(orderId) ?? throw new InvalidOperationException("Заказ не найден.");
+            if (order.Status != OrderStatus.Paid)
+                throw new InvalidOperationException("Отправить можно только оплаченные заказы.");
+
+            order.Status = OrderStatus.Shipped;
+            await _orders.UpdateAsync(order);
+            await _bus.PublishAsync("order.shipped", new { order.Id });
+        }
+    }
+}
+
+using FluentAssertions;
+using Moq;
+using OrderProcessing.Models;
+using OrderProcessing.Services;
+using OrderProcessing.Interfaces;
+
+namespace OrderProcessing.Tests
+{
+    public class OrderServiceTests
+    {
+        private readonly Mock<IOrderRepository> _ordersMock = new();
+        private readonly Mock<ICustomerRepository> _customersMock = new();
+        private readonly Mock<IMessageBus> _busMock = new();
+        private readonly OrderService _service;
+
+        public OrderServiceTests()
+        {
+            _ordersMock.Setup(o => o.AddAsync(It.IsAny<Order>())).Returns(Task.CompletedTask);
+            _ordersMock.Setup(o => o.UpdateAsync(It.IsAny<Order>())).Returns(Task.CompletedTask);
+            _busMock.Setup(b => b.PublishAsync(It.IsAny<string>(), It.IsAny<object>())).Returns(Task.CompletedTask);
+
+            _service = new OrderService(_ordersMock.Object, _customersMock.Object, _busMock.Object);
+        }
+
+        private static Customer CreateCustomer() =>
+            new() { Name = "Asd Zxc", Email = "asdzxc@gmail.com" };
+
+        private static Order CreateOrder(OrderStatus status) =>
+            new() { CustomerId = Guid.NewGuid(), TotalAmount = 1000m, Status = status };
+
+        private static object? GetPayloadProperty(object payload, string name) =>
+            payload.GetType().GetProperty(name)?.GetValue(payload);
+
+        private void SetupOrderExists(Order order) =>
+            _ordersMock.Setup(o => o.GetByIdAsync(order.Id)).ReturnsAsync(order);
+
+        private void SetupOrderNotFound(Guid id) =>
+            _ordersMock.Setup(o => o.GetByIdAsync(id)).ReturnsAsync((Order?)null);
+
+        private void VerifyNothingSavedOrPublished()
+        {
+            _ordersMock.Verify(o => o.AddAsync(It.IsAny<Order>()), Times.Never);
+            _ordersMock.Verify(o => o.UpdateAsync(It.IsAny<Order>()), Times.Never);
+            _busMock.Verify(b => b.PublishAsync(It.IsAny<string>(), It.IsAny<object>()), Times.Never);
+        }
+
+
+
+        [Fact]
+        public async Task CreateOrderAsync_CustomerExists_CreatesOrderAndPublishes()
+        {
+            var customer = CreateCustomer();
+            _customersMock.Setup(c => c.GetByIdAsync(customer.Id)).ReturnsAsync(customer);
+
+            var order = await _service.CreateOrderAsync(customer.Id, 500m);
+
+            order.CustomerId.Should().Be(customer.Id);
+            order.TotalAmount.Should().Be(500m);
+            order.Status.Should().Be(OrderStatus.Pending);
+
+            _ordersMock.Verify(o => o.AddAsync(It.Is<Order>(o => o.Id == order.Id)), Times.Once);
+            _busMock.Verify(b => b.PublishAsync(
+                "order.created",
+                It.Is<object>(p => (Guid)GetPayloadProperty(p, "Id")! == order.Id
+                                && (Guid)GetPayloadProperty(p, "CustomerId")! == customer.Id)),
+                Times.Once);
+        }
+
+        [Fact]
+        public async Task CreateOrderAsync_CustomerNotFound_ThrowsAndDoesNothing()
+        {
+            var customerId = Guid.NewGuid();
+            _customersMock.Setup(c => c.GetByIdAsync(customerId)).ReturnsAsync((Customer?)null);
+
+            Func<Task> act = () => _service.CreateOrderAsync(customerId, 100m);
+
+            await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("Клиент не найден.");
+            VerifyNothingSavedOrPublished();
+        }
+
+        [Fact]
+        public async Task ConfirmPaymentAsync_OrderExists_SetsPaidUpdatesAndPublishes()
+        {
+            var order = CreateOrder(OrderStatus.Pending);
+            SetupOrderExists(order);
+
+            await _service.ConfirmPaymentAsync(order.Id);
+
+            order.Status.Should().Be(OrderStatus.Paid);
+            _ordersMock.Verify(o => o.UpdateAsync(
+                It.Is<Order>(o => o.Id == order.Id && o.Status == OrderStatus.Paid)), Times.Once);
+            _busMock.Verify(b => b.PublishAsync(
+                "order.paid",
+                It.Is<object>(p => (Guid)GetPayloadProperty(p, "Id")! == order.Id)), Times.Once);
+        }
+
+        [Fact]
+        public async Task ConfirmPaymentAsync_OrderNotFound_ThrowsAndDoesNothing()
+        {
+            var orderId = Guid.NewGuid();
+            SetupOrderNotFound(orderId);
+
+            Func<Task> act = () => _service.ConfirmPaymentAsync(orderId);
+
+            await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("Заказ не найден.");
+            VerifyNothingSavedOrPublished();
+        }
+
+        [Fact]
+        public async Task CancelOrderAsync_OrderExists_SetsCancelledUpdatesAndPublishes()
+        {
+            var order = CreateOrder(OrderStatus.Pending);
+            SetupOrderExists(order);
+
+            await _service.CancelOrderAsync(order.Id);
+
+            order.Status.Should().Be(OrderStatus.Cancelled);
+            _ordersMock.Verify(o => o.UpdateAsync(
+                It.Is<Order>(o => o.Id == order.Id && o.Status == OrderStatus.Cancelled)), Times.Once);
+            _busMock.Verify(b => b.PublishAsync(
+                "order.cancelled",
+                It.Is<object>(p => (Guid)GetPayloadProperty(p, "Id")! == order.Id)), Times.Once);
+        }
+
+        [Fact]
+        public async Task CancelOrderAsync_OrderNotFound_ThrowsAndDoesNothing()
+        {
+            var orderId = Guid.NewGuid();
+            SetupOrderNotFound(orderId);
+
+            Func<Task> act = () => _service.CancelOrderAsync(orderId);
+
+            await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("Заказ не найден.");
+            VerifyNothingSavedOrPublished();
+        }
+
+        [Fact]
+        public async Task ShipOrderAsync_OrderIsPaid_SetsShippedUpdatesAndPublishes()
+        {
+            var order = CreateOrder(OrderStatus.Paid);
+            SetupOrderExists(order);
+
+            await _service.ShipOrderAsync(order.Id);
+
+            order.Status.Should().Be(OrderStatus.Shipped);
+            _ordersMock.Verify(r => r.UpdateAsync(
+                It.Is<Order>(o => o.Id == order.Id && o.Status == OrderStatus.Shipped)), Times.Once);
+            _busMock.Verify(b => b.PublishAsync(
+                "order.shipped",
+                It.Is<object>(p => (Guid)GetPayloadProperty(p, "Id")! == order.Id)), Times.Once);
+        }
+
+        [Theory]
+        [InlineData(OrderStatus.Pending)]
+        [InlineData(OrderStatus.Shipped)]
+        [InlineData(OrderStatus.Cancelled)]
+        public async Task ShipOrderAsync_OrderIsNotPaid_ThrowsAndDoesNotChangeOrder(OrderStatus status)
+        {
+            var order = CreateOrder(status);
+            SetupOrderExists(order);
+
+            Func<Task> act = () => _service.ShipOrderAsync(order.Id);
+
+            await act.Should().ThrowAsync<InvalidOperationException>()
+                     .WithMessage("Отправить можно только оплаченные заказы.");
+            order.Status.Should().Be(status);
+            VerifyNothingSavedOrPublished();
+        }
+
+        [Fact]
+        public async Task ShipOrderAsync_OrderNotFound_ThrowsAndDoesNothing()
+        {
+            var orderId = Guid.NewGuid();
+            SetupOrderNotFound(orderId);
+
+            Func<Task> act = () => _service.ShipOrderAsync(orderId);
+
+            await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("Заказ не найден.");
+            VerifyNothingSavedOrPublished();
+        }
+    }
+}

@@ -1,0 +1,242 @@
+site_name: Todo API
+site_description: Документация API для управления списком задач
+
+theme:
+  name: material
+  language: ru
+  features:
+    - content.code.copy
+    - content.code.annotate
+    - navigation.sections
+
+nav:
+  - Главная: index.md
+  - Введение: introduction.md
+  - Начало работы: getting-started.md
+  - Возможности API:
+      - Задачи: api/tasks.md
+      - Поиск по сроку: api/search.md
+      - Проверка состояния: api/health.md
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.inlinehilite
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+
+# Введение
+
+:material-check-circle: **Todo API** — REST API для управления списком задач.
+
+## Возможности
+
+- :material-plus-circle: добавление задач
+- :material-delete: удаление задач
+- :material-format-list-bulleted: получение всех задач и задачи по id
+- :material-calendar-search: поиск задач по сроку
+- :material-heart-pulse: проверка состояния API
+
+## Модель задачи
+
+| Поле          | Тип        | Описание                       |
+|---------------|------------|--------------------------------|
+| `id`          | `int`      | Идентификатор (назначается API) |
+| `title`       | `string`   | Название задачи                |
+| `description` | `string`   | Описание задачи                |
+| `deadline`    | `datetime` | Срок выполнения                |
+| `status`      | `enum`     | Статус задачи                  |
+
+## Статусы
+
+| Значение | Имя          | Смысл             |
+|----------|--------------|-------------------|
+| `0`      | `New`        | Новая задача      |
+| `1`      | `InProgress` | Задача в работе   |
+| `2`      | `Done`       | Задача выполнена  |
+
+!!! info "Хранение данных"
+    Задачи хранятся в памяти приложения и пропадают после перезапуска.
+
+# Начало работы
+
+## Требования
+
+- :material-microsoft-visual-studio: Visual Studio 2022 или новее
+- :material-dot-net: .NET SDK 10
+- :material-language-python: Python 3 (для документации)
+
+## Установка и запуск
+
+=== "Visual Studio"
+
+    1. Откройте решение.
+    2. Нажмите **F5** или кнопку запуска.
+
+=== "Терминал"
+
+    ```powershell
+    dotnet restore
+    dotnet run
+    ```
+
+## Проверка работы
+
+```powershell
+curl http://localhost:5000/health # (1)!
+```
+
+1.  Порт замените на свой, он указан в `Properties/launchSettings.json`.
+
+Ожидаемый ответ:
+
+```json
+{ "status": "Healthy" }
+```
+
+## Документация API
+
+После запуска откройте `http://localhost:5000/scalar/v1`.
+
+!!! tip "Совет"
+    Кнопка **Test Request** в Scalar позволяет отправлять запросы прямо из браузера.
+
+## Запуск этой документации
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+mkdocs serve -a localhost:8080
+```
+
+# Задачи
+
+## Эндпоинты
+
+| Метод    | URL               | Описание               | Коды ответа   |
+|----------|-------------------|------------------------|---------------|
+| `GET`    | `/api/tasks`      | Получить все задачи    | 200           |
+| `GET`    | `/api/tasks/{id}` | Получить задачу по id  | 200, 404      |
+| `POST`   | `/api/tasks`      | Создать задачу         | 201, 400      |
+| `DELETE` | `/api/tasks/{id}` | Удалить задачу         | 204, 404      |
+
+## :material-format-list-bulleted: Получить все задачи
+
+```http
+GET /api/tasks
+```
+
+Ответ `200 OK`:
+
+```json
+[
+  {
+    "id": 1,
+    "title": "Сдать практическую работу",
+    "description": "Практическая работа №10",
+    "deadline": "2026-12-20T12:00:00",
+    "status": 1
+  }
+]
+```
+
+## :material-magnify: Получить задачу по id
+
+```http
+GET /api/tasks/1
+```
+
+!!! success "200 OK"
+    Возвращает задачу.
+
+!!! failure "404 Not Found"
+    Задачи с таким id нет.
+
+## :material-plus-circle: Создать задачу
+
+```bash
+curl -X POST http://localhost:5000/api/tasks \
+  -H "Content-Type: application/json" \
+  -d '{
+    "title": "Новая задача",
+    "description": "Описание",
+    "deadline": "2026-12-25T10:00:00",
+    "status": 0
+  }' # (1)!
+```
+
+1.  Поле `id` указывать не нужно, оно назначается автоматически.
+
+!!! success "201 Created"
+    Задача создана, в ответе возвращается она же с присвоенным `id`.
+
+!!! danger "400 Bad Request"
+    Не указано название (`title`).
+
+## :material-delete: Удалить задачу
+
+```http
+DELETE /api/tasks/1
+```
+
+!!! success "204 No Content"
+    Задача удалена, тело ответа пустое.
+
+!!! failure "404 Not Found"
+    Задачи с таким id нет.
+
+??? note "Как вызвать из C#"
+    ```csharp
+    using var client = new HttpClient();
+    var response = await client.DeleteAsync("http://localhost:5000/api/tasks/1");
+    Console.WriteLine(response.StatusCode);
+    ```
+
+# Поиск по сроку
+
+Возвращает задачи, срок которых лежит между `from` и `to` включительно.
+
+## Параметры
+
+| Параметр | Тип        | Обязательный | Описание          |
+|----------|------------|--------------|-------------------|
+| `from`   | `datetime` | :material-check: да | Начало промежутка |
+| `to`     | `datetime` | :material-check: да | Конец промежутка  |
+
+## Пример
+
+```http
+GET /api/tasks/search?from=2026-12-01&to=2026-12-31
+```
+
+!!! success "200 OK"
+    Список подходящих задач (может быть пустым).
+
+!!! danger "400 Bad Request"
+    Дата `from` больше даты `to`.
+
+!!! warning "Внимание"
+    Обе границы входят в промежуток.
+
+# Проверка состояния
+
+```http
+GET /health
+```
+
+Ответ `200 OK`:
+
+```json
+{ "status": "Healthy" }
+```
+
+!!! note "Назначение"
+    Эндпоинт используется для проверки, что API запущен и отвечает.

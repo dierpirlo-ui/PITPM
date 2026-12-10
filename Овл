@@ -1,0 +1,140 @@
+using Scalar.AspNetCore;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.Services.AddControllers();
+
+builder.Services.AddOpenApi(options =>
+{
+    options.AddDocumentTransformer((document, context, cancellationToken) =>
+    {
+        document.Info.Title = "Todo API";
+        document.Info.Version = "v1.0";
+        document.Info.Description = "API для управления списком задач: добавление, удаление, получение и поиск по сроку выполнения.";
+        return Task.CompletedTask;
+    });
+});
+
+var app = builder.Build();
+
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi();
+    app.MapScalarApiReference(options =>
+    {
+        options.WithTitle("Todo API Documentation");
+        options.WithTheme(ScalarTheme.Mars);
+    });
+}
+
+app.UseAuthorization();
+
+app.MapControllers();
+
+app.MapGet("/health", () => Results.Ok(new { status = "Healthy" }))
+   .WithName("HealthCheck")
+   .WithTags("Служебные")
+   .WithSummary("Проверка состояния API")
+   .WithDescription("Возвращает статус Healthy, если API работает.")
+   .Produces(StatusCodes.Status200OK);
+
+app.Run();
+
+
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using TodoApi.Models;
+
+namespace TodoApi.Controllers;
+
+/// <summary>Контроллер для управления списком задач.</summary>
+[ApiController]
+[Route("api/tasks")]
+[Tags("Задачи")]
+[Produces("application/json")]
+public class TasksController : ControllerBase
+{
+    private static readonly List<TodoTask> _tasks = new();
+    private static int _nextId = 1;
+
+    /// <summary>Получить все задачи.</summary>
+    /// <returns>Список всех задач.</returns>
+    /// <response code="200">Список успешно получен.</response>
+    [HttpGet(Name = "GetAllTasks")]
+    [EndpointSummary("Получить все задачи")]
+    [EndpointDescription("Возвращает полный список задач. Если задач нет, вернётся пустой массив.")]
+    [ProducesResponseType<List<TodoTask>>(StatusCodes.Status200OK)]
+    public IActionResult GetAll() => Ok(_tasks);
+
+    /// <summary>Получить задачу по идентификатору.</summary>
+    /// <param name="id">Идентификатор задачи.</param>
+    /// <returns>Найденная задача.</returns>
+    /// <response code="200">Задача найдена.</response>
+    /// <response code="404">Задача не найдена.</response>
+    [HttpGet("{id}", Name = "GetTaskById")]
+    [EndpointSummary("Получить задачу по id")]
+    [EndpointDescription("Ищет задачу по идентификатору и возвращает её.")]
+    [ProducesResponseType<TodoTask>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public IActionResult GetById(int id)
+    {
+        var task = _tasks.FirstOrDefault(t => t.Id == id);
+        return task is null ? NotFound() : Ok(task);
+    }
+
+    /// <summary>Создать новую задачу.</summary>
+    /// <param name="task">Данные новой задачи.</param>
+    /// <returns>Созданная задача.</returns>
+    /// <response code="201">Задача создана.</response>
+    /// <response code="400">Не указано название задачи.</response>
+    [HttpPost(Name = "CreateTask")]
+    [Consumes("application/json")]
+    [EndpointSummary("Создать задачу")]
+    [EndpointDescription("Добавляет новую задачу. Идентификатор присваивается автоматически. Название обязательно.")]
+    [ProducesResponseType<TodoTask>(StatusCodes.Status201Created)]
+    [ProducesResponseType<string>(StatusCodes.Status400BadRequest)]
+    public IActionResult Create(TodoTask task)
+    {
+        if (string.IsNullOrWhiteSpace(task.Title))
+            return BadRequest("Название обязательно");
+        task.Id = _nextId++;
+        _tasks.Add(task);
+        return CreatedAtAction(nameof(GetById), new { id = task.Id }, task);
+    }
+
+    /// <summary>Удалить задачу.</summary>
+    /// <param name="id">Идентификатор задачи.</param>
+    /// <response code="204">Задача удалена.</response>
+    /// <response code="404">Задача не найдена.</response>
+    [HttpDelete("{id}", Name = "DeleteTask")]
+    [EndpointSummary("Удалить задачу")]
+    [EndpointDescription("Удаляет задачу по идентификатору.")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public IActionResult Delete(int id)
+    {
+        var task = _tasks.FirstOrDefault(t => t.Id == id);
+        if (task is null) return NotFound();
+        _tasks.Remove(task);
+        return NoContent();
+    }
+
+    /// <summary>Найти задачи со сроком в заданном промежутке дат.</summary>
+    /// <param name="from">Начало промежутка.</param>
+    /// <param name="to">Конец промежутка.</param>
+    /// <returns>Список подходящих задач.</returns>
+    /// <response code="200">Задачи найдены.</response>
+    /// <response code="400">Начальная дата больше конечной.</response>
+    [HttpGet("search", Name = "SearchTasks")]
+    [EndpointSummary("Поиск задач по сроку")]
+    [EndpointDescription("Возвращает задачи, срок которых лежит между датами from и to включительно.")]
+    [ProducesResponseType<List<TodoTask>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<string>(StatusCodes.Status400BadRequest)]
+    public IActionResult Search(DateTime from, DateTime to)
+    {
+        if (from > to)
+            return BadRequest("Дата 'from' больше 'to'");
+        var result = _tasks.Where(t => t.Deadline >= from && t.Deadline <= to);
+        return Ok(result);
+    }
+}
